@@ -57,10 +57,8 @@
                border: 0; border-radius: 8px; background: var(--accent); color: var(--accent-text); font-weight: 600; }
     .map-btn:hover { filter: brightness(1.08); }
     .map-btn.mapped { background: transparent; color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
-    .apply-btn { width: 100%; height: 34px; display: flex; align-items: center; justify-content: center; gap: 6px;
-                 border: 1px dashed var(--border); border-radius: 8px; background: transparent; color: var(--text); }
-    .apply-btn:hover { background: var(--surface); }
-    .apply-btn.mapped { border-style: solid; border-color: var(--ok); color: var(--ok); }
+    .link-btn { display: block; margin: 10px auto 0; padding: 4px 8px; border: 0; background: transparent;
+                color: var(--accent); font-size: 12px; font-weight: 600; text-decoration: underline; }
 
     details.more { margin: 2px 0 12px; }
     details.more summary { display: flex; align-items: center; gap: 6px; padding: 2px 0; margin-bottom: 8px;
@@ -99,6 +97,10 @@
   </header>
 
   <section id="settings" hidden>
+    <p class="hint" style="margin:0 0 10px">
+      Optional: fill in both fields below to sync to your Google Sheet. Leave them empty and jobs are
+      saved in this browser instead (use "View all logged jobs" to see, edit and export them).
+    </p>
     <div class="field">
       <label for="webAppUrl">Apps Script web app URL</label>
       <input id="webAppUrl" placeholder="https://script.google.com/macros/s/…/exec" />
@@ -207,14 +209,9 @@
     </div>
   </details>
 
-  <button type="button" class="apply-btn" data-map="applyButton" data-mapped-label="Apply button mapped · re-map"
-          title="Click the page's Apply button to map it">
-    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>
-    <span class="label">Map Apply button</span>
-  </button>
-
-  <button id="save" type="button">Save to sheet</button>
+  <button id="save" type="button">Save</button>
   <div id="status" role="status"></div>
+  <button id="viewJobs" type="button" class="link-btn">View all logged jobs</button>
 
   <script type="module" src="popup.js"></script>
 </body>

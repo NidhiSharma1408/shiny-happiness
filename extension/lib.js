@@ -63,7 +63,7 @@ export async function getSelectedText(tabId) {
 }
 
 /**
- * Start click-to-map for `field` (jobId | company | role | applyButton): the page gets a hover
+ * Start click-to-map for `field` (jobId | company | role): the page gets a hover
  * boundary, the next click is captured by mapper.js and saved to chrome.storage.local.
  */
 export async function startMapping(tabId, field) {
@@ -82,7 +82,7 @@ export async function takeLastCapture(url) {
   return fresh && lastCapture.host === host ? lastCapture : null;
 }
 
-/** Which fields (role, company, jobId, applyButton) already have a saved mapping for this URL's host. */
+/** Which fields (role, company, jobId) already have a saved mapping for this URL's host. */
 export async function getMappedFields(url) {
   let host;
   try { host = new URL(url).hostname; } catch { return []; }
@@ -154,6 +154,32 @@ export function buildPayload(formValues, settings) {
     status: (v.status || '').trim(),
     notes: (v.notes || '').trim(),
   };
+}
+
+/** Google Sheet sync is used only when both the web app URL and secret are set; otherwise jobs stay local. */
+export function usesSheet(settings) {
+  return !!(settings.webAppUrl && settings.secret);
+}
+
+/** Jobs saved in this browser (no Google Sheet setup), newest first. */
+export async function loadJobs() {
+  const { jobs = [] } = await chrome.storage.local.get('jobs');
+  return jobs;
+}
+
+export async function saveJobs(jobs) {
+  await chrome.storage.local.set({ jobs });
+}
+
+/** Local equivalent of postToSheet: same payload, same { ok, duplicate, existingDate } result. */
+export async function saveJobLocally(payload) {
+  const jobs = await loadJobs();
+  const existing = jobs.find((j) => j.jobId === payload.jobId);
+  if (existing) return { ok: true, duplicate: true, existingDate: existing.date };
+  const { secret, ...job } = payload; // never store the secret with job data
+  jobs.unshift({ ...job, addedAt: Date.now() });
+  await saveJobs(jobs);
+  return { ok: true };
 }
 
 /**

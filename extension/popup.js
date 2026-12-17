@@ -1,6 +1,7 @@
 import {
   loadSettings, saveSettings, getActiveTab, getSelectedText,
   derivePlatform, buildPayload, postToSheet, startMapping, takeLastCapture, getMappedFields,
+  usesSheet, saveJobLocally,
 } from './lib.js';
 import { detectFields } from './adapters.js';
 
@@ -10,16 +11,18 @@ const FORM_FIELDS = ['url', 'date', 'platform', 'jobId', 'company', 'role', 'ema
 
 /** Entry point: load settings, prefill the form, wire up buttons. */
 async function init() {
+  chrome.runtime.sendMessage({ type: 'popup-opened' }).catch(() => {});
   const settings = await loadSettings();
   renderSettings(settings);
   $('saveSettings').addEventListener('click', onSaveSettings);
   $('save').addEventListener('click', onSave);
   $('settingsToggle').addEventListener('click', () => { $('settings').hidden = !$('settings').hidden; });
 
-  if (!settings.webAppUrl || !settings.secret) {
-    $('settings').hidden = false;
-    showStatus('Add your web app URL and secret in Settings to get started.', 'warn');
-  }
+  $('viewJobs').addEventListener('click', () => {
+    chrome.tabs.create({ url: chrome.runtime.getURL('jobs.html') });
+    window.close();
+  });
+  $('save').textContent = usesSheet(settings) ? 'Save to sheet' : 'Save to this browser';
 
   let tab;
   try {
@@ -29,6 +32,7 @@ async function init() {
     return;
   }
   await prefillForm(tab, settings);
+  await restoreDraft(tab);
   wireSelectionButtons(tab);
   wireMapButtons(tab);
   await applyLastCapture(tab);
@@ -41,8 +45,7 @@ async function renderMapped(tab) {
   document.querySelectorAll('[data-map]').forEach((btn) => {
     const isMapped = mapped.includes(btn.dataset.map);
     btn.classList.toggle('mapped', isMapped);
-    btn.querySelector('.label').textContent = isMapped ? (btn.dataset.mappedLabel || 'Re-map')
-      : (btn.dataset.map === 'applyButton' ? 'Map Apply button' : 'Map');
+    btn.querySelector('.label').textContent = isMapped ? 'Re-map' : 'Map';
   });
   document.querySelectorAll('[data-tag]').forEach((tag) => {
     tag.hidden = !mapped.includes(tag.dataset.tag);
@@ -54,6 +57,7 @@ function wireMapButtons(tab) {
   document.querySelectorAll('[data-map]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       try {
+        await saveDraft(tab);
         await startMapping(tab.id, btn.dataset.map);
         window.close();
       } catch (err) {
@@ -61,6 +65,23 @@ function wireMapButtons(tab) {
       }
     });
   });
+}
+
+/** The popup closes while mapping, so stash the form (keyed by tab URL) before it goes. */
+async function saveDraft(tab) {
+  await chrome.storage.local.set({ formDraft: { url: tab.url, values: readForm(), at: Date.now() } });
+}
+
+/** Put back unsaved edits for this page. Non-empty draft values win over auto-detected ones. */
+async function restoreDraft(tab) {
+  const { formDraft } = await chrome.storage.local.get('formDraft');
+  if (!formDraft || formDraft.url !== tab.url || Date.now() - formDraft.at > 30 * 60 * 1000) return;
+  for (const id of FORM_FIELDS) {
+    if (formDraft.values[id]) $(id).value = formDraft.values[id];
+  }
+  if (formDraft.values.status) $('status-select').value = formDraft.values.status;
+  $('platformChip').textContent = $('platform').value;
+  $('platformChip').hidden = !$('platform').value;
 }
 
 /** After mapping, the clicked element's text is the field value too, so fill it on reopen. */
@@ -129,13 +150,16 @@ async function onSave() {
   showStatus('Saving…', '');
   try {
     const settings = await loadSettings();
-    const result = await postToSheet(buildPayload(form, settings), settings);
+    const payload = buildPayload(form, settings);
+    const sheet = usesSheet(settings);
+    const result = sheet ? await postToSheet(payload, settings) : await saveJobLocally(payload);
     if (!result.ok) {
       showStatus(result.error || 'The sheet rejected the request.', 'error');
     } else if (result.duplicate) {
       showStatus(`Already logged on ${result.existingDate}. Nothing added.`, 'warn');
     } else {
-      showStatus('Added to your sheet ✓', 'ok');
+      await chrome.storage.local.remove('formDraft');
+      showStatus(sheet ? 'Added to your sheet ✓' : 'Saved in this browser ✓', 'ok');
     }
   } catch (err) {
     // Form values stay in place so the user can just click Save again.
@@ -169,6 +193,8 @@ async function onSaveSettings() {
     defaultStatus: $('defaultStatus').value,
   });
   $('settings').hidden = true;
+  $('save').textContent = $('webAppUrl').value.trim() && $('secret').value.trim()
+    ? 'Save to sheet' : 'Save to this browser';
   showStatus('Settings saved.', 'ok');
 }
 

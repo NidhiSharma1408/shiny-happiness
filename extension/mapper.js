@@ -161,7 +161,8 @@
       lastCapture: { field, text, host, at: Date.now() },
     });
     await chrome.storage.local.remove('mapRequest');
-    teardown(`Mapped "${field}" ✓ Reopen the extension`);
+    teardown(`Mapped "${field}" ✓`);
+    chrome.runtime.sendMessage({ type: 'mapping-done' }).catch(() => {});
   }
 
   function onKey(e) {

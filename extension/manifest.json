@@ -7,6 +7,9 @@
 		"default_popup": "popup.html",
 		"default_title": "Log this job"
 	},
+	"background": {
+		"service_worker": "background.js"
+	},
 	"permissions": ["activeTab", "scripting", "storage"],
 	"host_permissions": [
 		"https://script.google.com/*",
