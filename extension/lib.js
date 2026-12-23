@@ -90,6 +90,60 @@ export async function getMappedFields(url) {
   return Object.keys(mappings[host] || {});
 }
 
+/** { host: { field: entry } } -> [{ host, field, ...entry }], the shape the sheet stores. */
+export function flattenMappings(mappings) {
+  const list = [];
+  for (const [host, fields] of Object.entries(mappings || {})) {
+    for (const [field, entry] of Object.entries(fields || {})) list.push({ host, field, ...entry });
+  }
+  return list;
+}
+
+export function unflattenMappings(list) {
+  const mappings = {};
+  for (const { host, field, ...entry } of list) {
+    (mappings[host] = mappings[host] || {})[field] = entry;
+  }
+  return mappings;
+}
+
+/** Union of two mapping lists; for the same host + field the newer savedAt wins. */
+export function mergeMappingLists(a, b) {
+  const byKey = new Map();
+  for (const m of [...a, ...b]) {
+    const key = `${m.host}|${m.field}`;
+    const cur = byKey.get(key);
+    if (!cur || String(m.savedAt) > String(cur.savedAt)) byKey.set(key, m);
+  }
+  return [...byKey.values()];
+}
+
+/**
+ * Two-way sync of selector mappings with the sheet's Mappings tab: push everything local, get back
+ * the merged set (newest per host + field), and store it. Resolves to { total, pulled } where
+ * `pulled` counts entries that are new or newer than what this browser had.
+ */
+export async function syncMappings(settings) {
+  const { mappings: before = {} } = await chrome.storage.local.get('mappings');
+  const res = await postToSheet(
+    { secret: settings.secret, action: 'syncMappings', mappings: flattenMappings(before) },
+    settings,
+  );
+  if (!res.ok) throw new Error(res.error || 'Mapping sync failed');
+  if (!Array.isArray(res.mappings)) {
+    throw new Error('Sheet did not return mappings. Deploy a new version of Code.gs first.');
+  }
+
+  // Re-read: the user may have mapped something while the request was in flight.
+  const { mappings: now = {} } = await chrome.storage.local.get('mappings');
+  const current = flattenMappings(now);
+  const merged = mergeMappingLists(current, res.mappings);
+  const seen = new Map(current.map((m) => [`${m.host}|${m.field}`, m.savedAt]));
+  const pulled = merged.filter((m) => seen.get(`${m.host}|${m.field}`) !== m.savedAt).length;
+  await chrome.storage.local.set({ mappings: unflattenMappings(merged) });
+  return { total: merged.length, pulled };
+}
+
 /** Map a URL's hostname to a platform label, else the bare hostname. */
 export function derivePlatform(url) {
   let host;

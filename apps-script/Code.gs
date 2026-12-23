@@ -23,6 +23,18 @@ var HEADERS = [
 ];
 var JOB_ID_COLUMN = 3; // 1-based, matches HEADERS
 
+// Selector mappings made with the extension's "Map" button, one row per host + field.
+var MAPPINGS_SHEET_NAME = "Mappings";
+var MAPPINGS_HEADERS = [
+	"Host",
+	"Field",
+	"Path pattern",
+	"Candidates (JSON)",
+	"Sample",
+	"Saved at",
+];
+var MAPPING_FIELDS = ["jobId", "company", "role"];
+
 /** Web app entry point. Parses JSON body, checks secret, dedupes, appends, responds. */
 function doPost(e) {
 	try {
@@ -30,6 +42,9 @@ function doPost(e) {
 
 		if (!isAuthorized_(payload)) {
 			return jsonResponse_({ ok: false, error: "Unauthorized" });
+		}
+		if (payload.action === "syncMappings") {
+			return jsonResponse_(syncMappings_(payload));
 		}
 		if (!payload.jobId || !payload.url) {
 			return jsonResponse_({
@@ -117,6 +132,129 @@ function appendJob_(sheet, payload) {
 		"", // Last email: filled later by the Gmail sync
 		safe_(payload.notes),
 	]);
+}
+
+/** Get the Mappings sheet (create it if missing). Plain-text format keeps page text from becoming formulas or dates. */
+function getMappingsSheet_() {
+	var ss = SpreadsheetApp.getActiveSpreadsheet();
+	var sheet =
+		ss.getSheetByName(MAPPINGS_SHEET_NAME) ||
+		ss.insertSheet(MAPPINGS_SHEET_NAME);
+
+	if (sheet.getLastRow() === 0) {
+		sheet
+			.getRange(1, 1, sheet.getMaxRows(), MAPPINGS_HEADERS.length)
+			.setNumberFormat("@");
+		sheet
+			.getRange(1, 1, 1, MAPPINGS_HEADERS.length)
+			.setValues([MAPPINGS_HEADERS])
+			.setFontWeight("bold");
+		sheet.setFrozenRows(1);
+	}
+	return sheet;
+}
+
+/**
+ * Two-way merge of selector mappings. The extension sends everything it has; for each host + field
+ * the entry with the newer savedAt wins. Responds with the full merged list so the extension can
+ * pull whatever other devices saved.
+ */
+function syncMappings_(payload) {
+	var incoming = Array.isArray(payload.mappings) ? payload.mappings : [];
+	var lock = LockService.getScriptLock();
+	lock.waitLock(20000);
+	try {
+		var sheet = getMappingsSheet_();
+		var width = MAPPINGS_HEADERS.length;
+		var last = sheet.getLastRow();
+
+		var byKey = {}; // "host|field" -> { row, entry }
+		if (last >= 2) {
+			var rows = sheet.getRange(2, 1, last - 1, width).getValues();
+			for (var i = 0; i < rows.length; i++) {
+				var entry = mappingFromRow_(rows[i]);
+				if (entry) byKey[entry.host + "|" + entry.field] = { row: i + 2, entry: entry };
+			}
+		}
+
+		var toAppend = [];
+		incoming.forEach(function (m) {
+			var entry = cleanMapping_(m);
+			if (!entry) return;
+			var key = entry.host + "|" + entry.field;
+			var cur = byKey[key];
+			if (cur && (cur.row < 0 || cur.entry.savedAt >= entry.savedAt)) return;
+			var values = mappingToRow_(entry);
+			if (cur) {
+				sheet.getRange(cur.row, 1, 1, width).setValues([values]);
+				cur.entry = entry;
+			} else {
+				toAppend.push(values);
+				byKey[key] = { row: -1, entry: entry };
+			}
+		});
+		if (toAppend.length) {
+			sheet
+				.getRange(sheet.getLastRow() + 1, 1, toAppend.length, width)
+				.setValues(toAppend);
+		}
+
+		return {
+			ok: true,
+			mappings: Object.keys(byKey).map(function (k) {
+				return byKey[k].entry;
+			}),
+		};
+	} finally {
+		lock.releaseLock();
+	}
+}
+
+/** Validate one mapping from the client; returns a clean copy or null. */
+function cleanMapping_(m) {
+	if (!m || typeof m !== "object") return null;
+	if (MAPPING_FIELDS.indexOf(m.field) < 0) return null;
+	if (!m.host || typeof m.host !== "string") return null;
+	if (!Array.isArray(m.candidates) || !m.savedAt) return null;
+	return {
+		host: m.host,
+		field: m.field,
+		pathPattern: String(m.pathPattern == null ? "" : m.pathPattern),
+		candidates: m.candidates.slice(0, 20).map(function (c) {
+			return { type: String(c.type), selector: String(c.selector), unique: !!c.unique };
+		}),
+		sample: String(m.sample == null ? "" : m.sample).slice(0, 300),
+		savedAt: String(m.savedAt),
+	};
+}
+
+function mappingToRow_(e) {
+	return [
+		e.host,
+		e.field,
+		e.pathPattern,
+		JSON.stringify(e.candidates),
+		e.sample,
+		e.savedAt,
+	];
+}
+
+function mappingFromRow_(row) {
+	var candidates;
+	try {
+		candidates = JSON.parse(row[3]);
+	} catch (err) {
+		return null;
+	}
+	var saved = row[5];
+	return cleanMapping_({
+		host: String(row[0]),
+		field: String(row[1]),
+		pathPattern: String(row[2]),
+		candidates: candidates,
+		sample: String(row[4]),
+		savedAt: saved instanceof Date ? saved.toISOString() : String(saved),
+	});
 }
 
 /** Wrap an object as a JSON ContentService response. */

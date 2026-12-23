@@ -1,7 +1,7 @@
 import {
   loadSettings, saveSettings, getActiveTab, getSelectedText,
   derivePlatform, buildPayload, postToSheet, startMapping, takeLastCapture, getMappedFields,
-  usesSheet, saveJobLocally,
+  usesSheet, saveJobLocally, syncMappings,
 } from './lib.js';
 import { detectFields } from './adapters.js';
 
@@ -16,6 +16,7 @@ async function init() {
   renderSettings(settings);
   $('saveSettings').addEventListener('click', onSaveSettings);
   $('save').addEventListener('click', onSave);
+  $('syncMappings').addEventListener('click', onSyncClick);
   $('settingsToggle').addEventListener('click', () => { $('settings').hidden = !$('settings').hidden; });
 
   $('viewJobs').addEventListener('click', () => {
@@ -37,6 +38,43 @@ async function init() {
   wireMapButtons(tab);
   await applyLastCapture(tab);
   await renderMapped(tab);
+  if (usesSheet(settings)) backgroundSync(tab, settings);
+}
+
+/**
+ * Sync mappings with the sheet without delaying the popup. If another device's mappings arrive,
+ * re-run detection and fill any field still empty, so a fresh browser works on first open.
+ */
+async function backgroundSync(tab, settings) {
+  try {
+    const { pulled } = await syncMappings(settings);
+    if (!pulled) return;
+    await renderMapped(tab);
+    const { values } = await detectFields(tab);
+    for (const key of ['company', 'role', 'jobId']) {
+      if (values[key] && !$(key).value.trim()) $(key).value = values[key];
+    }
+  } catch (err) {
+    showStatus(`Mapping sync failed: ${err.message}`, 'warn');
+  }
+}
+
+/** Manual "Sync field mappings" button in Settings. */
+async function onSyncClick() {
+  const settings = await loadSettings();
+  if (!usesSheet(settings)) {
+    showStatus('Set the web app URL and secret first, then sync.', 'warn');
+    return;
+  }
+  showStatus('Syncing mappings…', '');
+  try {
+    const { total, pulled } = await syncMappings(settings);
+    showStatus(`Mappings synced ✓ (${total} total, ${pulled} updated here)`, 'ok');
+    const tab = await getActiveTab();
+    await renderMapped(tab);
+  } catch (err) {
+    showStatus(err.message, 'error');
+  }
 }
 
 /** Mapped fields get a "mapped" tag and their Map button becomes an outlined "Re-map". */

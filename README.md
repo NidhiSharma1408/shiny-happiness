@@ -5,6 +5,7 @@ Click the extension on a job page, confirm or highlight-fill the fields, and a r
 ## 1. Backend (Google Apps Script)
 1. Open your Google Sheet, then **Extensions → Apps Script**.
 2. Paste `apps-script/Code.gs` over the default file and save.
+   Then **Project Settings → Show "appsscript.json" manifest file**, open it in the editor and paste `apps-script/appsscript.json` over it. This limits the script to the one bound spreadsheet (`spreadsheets.currentonly`) and nothing else in your Drive.
 3. **Project Settings → Script Properties → Add**: `SECRET` = any long random string.
 4. **Deploy → New deployment → Web app**. Execute as **Me**, access **Anyone**. Authorize when asked.
 5. Copy the `/exec` URL.
@@ -20,6 +21,9 @@ The script creates an `Applications` tab with headers on the first save.
 - Highlight text on the page, then click **Use selection** next to Job ID / Company / Role.
 - Duplicates (same platform + Job ID) are reported and not added.
 
+## Syncing field mappings across devices
+With the web app URL and secret set, mappings made with **Map** are stored in a `Mappings` tab of your sheet (created on first sync). The popup syncs on open, which pushes new mappings and pulls ones made on other devices, and **Settings → Sync field mappings with sheet** does it on demand. For each host + field the newest save wins. Without a sheet configured, mappings stay local to the browser.
+
 ## After editing Code.gs
 Deploy → Manage deployments → edit → **New version**, otherwise the live URL keeps running the old code.
 
@@ -28,3 +32,4 @@ Deploy → Manage deployments → edit → **New version**, otherwise the live U
 - `extension/popup.js` + `popup.html` the UI
 - `extension/adapters.js` per-site auto-detection (v1.5, currently a no-op)
 - `apps-script/Code.gs` the endpoint
+- `apps-script/appsscript.json` manifest: V8 runtime, minimal OAuth scope, web app settings
